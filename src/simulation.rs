@@ -32,7 +32,8 @@ pub struct Simulation {
     pub boundbox: BoundBox,
 
     // structure of arrays (SoA) architecture
-    pub pos: wgpu::Buffer, // N x vec3
+    pub pos1: wgpu::Buffer, // N x vec3
+    pos2: wgpu::Buffer, // N x vec3
     vel1: wgpu::Buffer, // N x vec3
     vel2: wgpu::Buffer, // N x vec3
     predpos1: wgpu::Buffer, // N x vec3
@@ -48,13 +49,13 @@ pub struct Simulation {
     omega: wgpu::Buffer, // N x vec3
     
     integrate: Pipeline,
-    // pos=r, vel1=rw, predpos1=w
+    // pos1=r, vel1=rw, predpos1=w
     calc_hashes: Pipeline,
     // predpos1=r, cellhash1=w, particleid1=w
     radix: RadixSort,
     // sort (cellhash1,particleid1) by cellhash using pingpong
     find_ranges: Pipeline,
-    // cellhash1=r, cell_ranges=w, predpos1=r, predpos2=w, particleid1=r
+    // cellhash1=r, cell_ranges=w, predpos1=r, predpos2=w, particleid1=r, pos1=r, pos2=w
     find_neighbors: Pipeline,
     // predpos2=r, cell_ranges=r, neighbors=w
 
@@ -67,13 +68,13 @@ pub struct Simulation {
     // predpos2=rw, deltapos=r
 
     velpos_update: Pipeline,
-    // pos=rw, predpos2=r, vel2=w
+    // pos2=r, pos1=w, predpos2=r, vel2=w
     calc_vorticity: Pipeline,
-    // pos=r, vel2=r, neighbors=r, omega=w
+    // pos1=r, vel2=r, neighbors=r, omega=w
     vorticity_impulse: Pipeline,
-    // pos=r, vel2=rw, neighbors=r, omega=r
+    // pos1=r, vel2=rw, neighbors=r, omega=r
     xsph_viscosity: Pipeline,
-    // pos=r, vel2=r, neighbors=r, vel1=w
+    // pos1=r, vel2=r, neighbors=r, vel1=w
 }
 
 impl Simulation {
@@ -118,44 +119,52 @@ impl Simulation {
         let mut rng = rand::rng();
         let distr_uniform = rand_distr::Uniform::new(-1.0, 1.0).unwrap();
 
-        let positions: Vec<[f32; 3]> = (0..n)
+        let positions: Vec<[f32; 4]> = (0..n)
             .map(|_| [
                 boxradius * rng.sample(distr_uniform),
                 boxradius * rng.sample(distr_uniform),
                 boxradius * rng.sample(distr_uniform),
+                0.0,
             ])
             .collect();
 
-        let pos = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("pos buffer"),
+        let pos1 = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("pos1 buffer"),
             contents: bytemuck::cast_slice(&positions),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
         });
         
+        let pos2 = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("pos2 buffer"),
+            size: n * std::mem::size_of::<[f32; 4]>() as u64,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        
         let vel1 = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("vel1 buffer"),
-            size: n * std::mem::size_of::<[f32; 3]>() as u64,
+            size: n * std::mem::size_of::<[f32; 4]>() as u64,
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
         
         let vel2 = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("vel2 buffer"),
-            size: n * std::mem::size_of::<[f32; 3]>() as u64,
+            size: n * std::mem::size_of::<[f32; 4]>() as u64,
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
         
         let predpos1 = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("predpos1 buffer"),
-            size: n * std::mem::size_of::<[f32; 3]>() as u64,
+            size: n * std::mem::size_of::<[f32; 4]>() as u64,
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
         
         let predpos2 = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("predpos2 buffer"),
-            size: n * std::mem::size_of::<[f32; 3]>() as u64,
+            size: n * std::mem::size_of::<[f32; 4]>() as u64,
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
@@ -211,14 +220,14 @@ impl Simulation {
         
         let deltapos = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("deltapos buffer"),
-            size: n * std::mem::size_of::<[f32; 3]>() as u64,
+            size: n * std::mem::size_of::<[f32; 4]>() as u64,
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
         
         let omega = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("omega buffer"),
-            size: n * std::mem::size_of::<[f32; 3]>() as u64,
+            size: n * std::mem::size_of::<[f32; 4]>() as u64,
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
@@ -227,7 +236,7 @@ impl Simulation {
             device,
             wgpu::include_wgsl!("compute_shaders/integrate.wgsl"),
             &params_bind_group_layout,
-            vec![pos.as_entire_binding()],
+            vec![pos1.as_entire_binding()],
             vec![vel1.as_entire_binding(), predpos1.as_entire_binding()],
         );
 
@@ -245,8 +254,8 @@ impl Simulation {
             device,
             wgpu::include_wgsl!("compute_shaders/find_ranges.wgsl"),
             &params_bind_group_layout,
-            vec![cellhash1.as_entire_binding(), particleid1.as_entire_binding(), predpos1.as_entire_binding()],
-            vec![cell_ranges.as_entire_binding(), predpos2.as_entire_binding()],
+            vec![cellhash1.as_entire_binding(), particleid1.as_entire_binding(), predpos1.as_entire_binding(), pos1.as_entire_binding()],
+            vec![cell_ranges.as_entire_binding(), predpos2.as_entire_binding(), pos2.as_entire_binding()],
         );
         
         let find_neighbors = Pipeline::new(
@@ -285,15 +294,15 @@ impl Simulation {
             device,
             wgpu::include_wgsl!("compute_shaders/velpos_update.wgsl"),
             &params_bind_group_layout,
-            vec![predpos2.as_entire_binding()],
-            vec![pos.as_entire_binding(), vel2.as_entire_binding()],
+            vec![predpos2.as_entire_binding(), pos2.as_entire_binding()],
+            vec![pos1.as_entire_binding(), vel2.as_entire_binding()],
         );
         
         let calc_vorticity = Pipeline::new(
             device,
             wgpu::include_wgsl!("compute_shaders/calc_vorticity.wgsl"),
             &params_bind_group_layout,
-            vec![pos.as_entire_binding(), vel2.as_entire_binding(), neighbors.as_entire_binding()],
+            vec![pos1.as_entire_binding(), vel2.as_entire_binding(), neighbors.as_entire_binding()],
             vec![omega.as_entire_binding()],
         );
         
@@ -301,7 +310,7 @@ impl Simulation {
             device,
             wgpu::include_wgsl!("compute_shaders/vorticity_impulse.wgsl"),
             &params_bind_group_layout,
-            vec![pos.as_entire_binding(), neighbors.as_entire_binding(), omega.as_entire_binding()],
+            vec![pos1.as_entire_binding(), neighbors.as_entire_binding(), omega.as_entire_binding()],
             vec![vel2.as_entire_binding()],
         );
         
@@ -309,11 +318,11 @@ impl Simulation {
             device,
             wgpu::include_wgsl!("compute_shaders/xsph_viscosity.wgsl"),
             &params_bind_group_layout,
-            vec![pos.as_entire_binding(), vel2.as_entire_binding(), neighbors.as_entire_binding()],
+            vec![pos1.as_entire_binding(), vel2.as_entire_binding(), neighbors.as_entire_binding()],
             vec![vel1.as_entire_binding()],
         );
 
-        Self { params, params_buffer, params_bind_group, boundbox, pos, vel1, vel2, predpos1, predpos2, cellhash1, cellhash2, particleid1, particleid2, cell_ranges, neighbors, lambda, deltapos, omega, integrate, calc_hashes, radix, find_ranges, find_neighbors, calc_lambda, calc_deltapos, update_predpos, velpos_update, calc_vorticity, vorticity_impulse, xsph_viscosity }
+        Self { params, params_buffer, params_bind_group, boundbox, pos1, pos2, vel1, vel2, predpos1, predpos2, cellhash1, cellhash2, particleid1, particleid2, cell_ranges, neighbors, lambda, deltapos, omega, integrate, calc_hashes, radix, find_ranges, find_neighbors, calc_lambda, calc_deltapos, update_predpos, velpos_update, calc_vorticity, vorticity_impulse, xsph_viscosity }
     }
 
     pub fn update_params(&self, queue: &wgpu::Queue) {
@@ -330,7 +339,7 @@ impl Simulation {
         self.radix.do_sort(encoder);
         self.find_ranges.do_pass(encoder, &self.params_bind_group, w);
         self.find_neighbors.do_pass(encoder, &self.params_bind_group, w);
-        for _ in 0..4 {
+        for _ in 0..2 {
             self.calc_lambda.do_pass(encoder, &self.params_bind_group, w);
             self.calc_deltapos.do_pass(encoder, &self.params_bind_group, w);
             self.update_predpos.do_pass(encoder, &self.params_bind_group, w);
@@ -472,11 +481,11 @@ impl RadixSort {
     ) -> Self {
         let w = n.div_ceil(256) as u32;
 
-        let ubo_contents: [u32; 256 * 8] = std::array::from_fn(|i| match i % 256 {
+        let ubo_contents: [u32; 64 * 8] = std::array::from_fn(|i| match i % 64 {
             0 => n,
             1 => w,
-            2 => (i as u32 / 256) * 4, // shift
-            3 => (i as u32 / 256) % 2, // pingpong
+            2 => (i as u32 / 64) * 4, // shift
+            3 => (i as u32 / 64) % 2, // pingpong
             _ => 0,
         });
         // pingpong:

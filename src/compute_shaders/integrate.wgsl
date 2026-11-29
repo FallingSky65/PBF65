@@ -14,7 +14,7 @@ struct Params {
 };
 @group(0) @binding(0) var<uniform> params: Params;
 
-@group(1) @binding(0) var<storage, read> pos: array<vec3<f32>>;
+@group(1) @binding(0) var<storage, read> pos1: array<vec3<f32>>;
 @group(1) @binding(1) var<storage, read_write> vel1: array<vec3<f32>>;
 @group(1) @binding(2) var<storage, read_write> predpos1: array<vec3<f32>>;
 
@@ -28,7 +28,10 @@ fn main(
         return;
     }
 
-    let f_ext = vec3<f32>(0.0, -params.gravity, 0.0);
+    var f_ext = vec3<f32>(0.0, -params.gravity, 0.0);
+    if (pos1[gid].x < -0.8 && pos1[gid].y < 0.0) {
+        f_ext.y *= -1.0;
+    }
     vel1[gid] += params.dt * f_ext;
-    predpos1[gid] = pos[gid] + params.dt * vel1[gid];
+    predpos1[gid] = pos1[gid] + params.dt * vel1[gid];
 }

@@ -13,6 +13,7 @@ struct UBO {
 @group(1) @binding(4) var<storage, read_write> particleid2: array<u32>;
 
 var<workgroup> digits: array<u32, 256>;
+var<workgroup> scan: array<u32, 256>;
 
 @compute
 @workgroup_size(256)
@@ -42,12 +43,46 @@ fn main(
     digits[lid] = digit;
     workgroupBarrier();
 
-    if (gid >= ubo.n) { return; }
-
     var local_rank: u32 = 0u;
-    for (var j: u32 = 0u; j < lid; j += 1u) {
-        local_rank += select(0u, 1u, digits[j] == digit);
+        
+    for (var bucket: u32 = 0u; bucket < 16u; bucket += 1u) {
+        scan[lid] = select(0u, 1u, digits[lid] == bucket);
+        workgroupBarrier();
+
+        var stride: u32 = 1u;
+        for (var d: u32 = 0u; d < 8u; d += 1u) {
+            let idx = (lid + 1u) * (stride << 1u) - 1u;
+            if (idx < 256u) {
+                scan[idx] += scan[idx - stride];
+            }
+            stride <<= 1u;
+            workgroupBarrier();
+        }
+
+        if (lid == 255u) {
+            scan[255u] = 0u;
+        }
+        workgroupBarrier();
+
+        for (var d: u32 = 0u; d < 8u; d += 1u) {
+            let idx = (lid + 1u) * stride - 1u;
+            stride >>= 1u;
+            if (idx < 256u) {
+                let l = scan[idx - stride];
+                let r = scan[idx];
+                scan[idx - stride] = r;
+                scan[idx] = r + l;
+            }
+            workgroupBarrier();
+        }
+
+        if (digit == bucket) {
+            local_rank = scan[lid];
+        }
+        workgroupBarrier();
     }
+
+    if (gid >= ubo.n) { return; }
 
     let dst = global_buf[16u * ubo.w + digit] + global_buf[digit * ubo.w + wid] + local_rank;
 

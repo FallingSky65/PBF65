@@ -15,8 +15,9 @@ struct Params {
 @group(0) @binding(0) var<uniform> params: Params;
 
 @group(1) @binding(0) var<storage, read> predpos2: array<vec3<f32>>;
-@group(1) @binding(1) var<storage, read_write> pos: array<vec3<f32>>;
-@group(1) @binding(2) var<storage, read_write> vel2: array<vec3<f32>>;
+@group(1) @binding(1) var<storage, read> pos2: array<vec3<f32>>;
+@group(1) @binding(2) var<storage, read_write> pos1: array<vec3<f32>>;
+@group(1) @binding(3) var<storage, read_write> vel2: array<vec3<f32>>;
 
 @compute
 @workgroup_size(256)
@@ -28,6 +29,6 @@ fn main(
         return;
     }
 
-    vel2[gid] = (predpos2[gid] - pos[gid]) / params.dt;
-    pos[gid] = predpos2[gid];
+    vel2[gid] = (predpos2[gid] - pos2[gid]) / params.dt;
+    pos1[gid] = predpos2[gid];
 }

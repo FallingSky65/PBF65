@@ -14,10 +14,29 @@ struct Params {
 };
 @group(0) @binding(0) var<uniform> params: Params;
 
-@group(1) @binding(0) var<storage, read> pos: array<vec3<f32>>;
+@group(1) @binding(0) var<storage, read> pos1: array<vec3<f32>>;
 @group(1) @binding(1) var<storage, read> vel2: array<vec3<f32>>;
 @group(1) @binding(2) var<storage, read> neighbors: array<u32>;
 @group(1) @binding(3) var<storage, read_write> omega: array<vec3<f32>>;
+
+// W_poly6 and W_spiky from Muller 2003:
+// https://matthias-research.github.io/pages/publications/sca03.pdf
+fn W_poly6(r: vec3<f32>) -> f32 {
+    let h: f32 = params.h;
+    let diff: f32 = h * h - dot(r, r);
+    return select(
+        0.0,
+        315.0/(64.0 * 3.1415926 * h*h*h*h*h*h*h*h*h) * diff*diff*diff,
+        diff >= 0.0,
+    );
+}
+
+fn grad_W_spiky(r: vec3<f32>) -> vec3<f32> {
+    let h: f32 = params.h;
+    let l: f32 = length(r);
+    if (l < 1e-6 || h < l) { return vec3<f32>(0.0); }
+    return -45.0/(3.1415926 * h*h*h*h*h*h) * (h - l)*(h - l) * r/l;
+}
 
 @compute
 @workgroup_size(256)
@@ -29,7 +48,21 @@ fn main(
         return;
     }
 
-    // TODO: handle vorticity confinement
+    let p_i = pos1[gid];
+    let v_i = vel2[gid];
+    
+    var o: vec3<f32> = vec3<f32>(0.0);
 
-    omega[gid] = vec3<f32>(0.0);
+    for (var j: u32 = gid * params.m; j < (gid + 1u) * params.m; j += 1u) {
+        let nb = neighbors[j];
+        if (nb >= params.n) { break; }
+        if (nb == gid) { continue; }
+        
+        let v_ij = vel2[nb] - v_i;
+        let grad_w = grad_W_spiky(p_i - pos1[nb]);
+        
+        o += cross(v_ij, -grad_w);
+    }
+
+    omega[gid] = o / params.rho0;
 }

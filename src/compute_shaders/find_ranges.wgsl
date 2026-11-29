@@ -17,8 +17,10 @@ struct Params {
 @group(1) @binding(0) var<storage, read> cellhash1: array<u32>;
 @group(1) @binding(1) var<storage, read> particleid1: array<u32>;
 @group(1) @binding(2) var<storage, read> predpos1: array<vec3<f32>>;
-@group(1) @binding(3) var<storage, read_write> cell_ranges: array<vec2<u32>>;
-@group(1) @binding(4) var<storage, read_write> predpos2: array<vec3<f32>>;
+@group(1) @binding(3) var<storage, read> pos1: array<vec3<f32>>;
+@group(1) @binding(4) var<storage, read_write> cell_ranges: array<vec2<u32>>;
+@group(1) @binding(5) var<storage, read_write> predpos2: array<vec3<f32>>;
+@group(1) @binding(6) var<storage, read_write> pos2: array<vec3<f32>>;
 
 @compute
 @workgroup_size(256)
@@ -30,12 +32,13 @@ fn main(
         return;
     }
 
-    if (gid == 0 || cellhash1[gid] != cellhash1[gid-1]) {
+    if (gid == 0u || cellhash1[gid] != cellhash1[gid-1u]) {
         cell_ranges[cellhash1[gid]].x = gid;
     }
-    if (gid == params.n - 1 || cellhash1[gid] != cellhash1[gid+1]) {
-        cell_ranges[cellhash1[gid]].y = gid;
+    if (gid == params.n - 1u || cellhash1[gid] != cellhash1[gid+1u]) {
+        cell_ranges[cellhash1[gid]].y = gid + 1u;
     }
     
-    predpos2[particleid1[gid]] = predpos1[gid];
+    predpos2[gid] = predpos1[particleid1[gid]];
+    pos2[gid] = pos1[particleid1[gid]];
 }

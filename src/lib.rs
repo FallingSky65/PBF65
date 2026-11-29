@@ -16,17 +16,17 @@ use winit::platform::web::EventLoopExtWebSys;
 use winit::{application::ApplicationHandler, event::{DeviceEvent, KeyEvent, WindowEvent}, event_loop::{ActiveEventLoop, EventLoop}, keyboard::KeyCode, window::Window};
 
 const PARAMS: SimulationParameters = SimulationParameters {
-    n: 100,
-    m: 64,
-    num_cells: 100,
-    dt: 1.0/60.0,
-    h: 0.1,
-    rho0: 25.0,
-    cfm_epsilon: 0.001,
-    s_corr_k: 0.1,
+    n: 65536,
+    m: 256,
+    num_cells: 262144,
+    dt: 1.0/360.0,
+    h: 0.06,
+    rho0: 24000.0,
+    cfm_epsilon: 600.0,
+    s_corr_k: 0.00001,
     s_corr_n: 4.0,
-    gravity: 5.0,
-    vorticity_eps: 0.0,
+    gravity: 9.8,
+    vorticity_eps: 0.5,
     xsph_c: 0.01,
 };
 
@@ -119,7 +119,7 @@ impl State {
         let projection = Projection::new(config.width, config.height, cgmath::Deg(45.0), 0.1, 100.0);
         let camera_controller = CameraController::new(
             4.0,
-            if cfg!(target_arch = "wasm32") { 0.2 } else { 4.0 }
+            if cfg!(target_arch = "wasm32") { 0.2 } else { 1.0 }
         );
 
         let mut camera_uniform = CameraUniform::new();
@@ -245,7 +245,7 @@ impl State {
                         }],
                     }),
                     Some(wgpu::VertexBufferLayout {
-                        array_stride: std::mem::size_of::<[f32; 3]>() as wgpu::BufferAddress,
+                        array_stride: std::mem::size_of::<[f32; 4]>() as wgpu::BufferAddress,
                         step_mode: wgpu::VertexStepMode::Instance,
                         attributes: &[wgpu::VertexAttribute {
                             offset: 0,
@@ -400,7 +400,7 @@ impl State {
         self.camera_controller.update_camera(&mut self.camera, dt);
         self.camera_uniform.update_view_proj(&self.camera, &self.projection);
         self.queue.write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&[self.camera_uniform]));
-        self.simulation.params.dt = dt.as_secs_f32();
+        //self.simulation.params.dt = 1.0/360.0; // dt.as_secs_f32();
         self.simulation.update_params(&self.queue);
 
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -482,7 +482,7 @@ impl State {
             render_pass.set_pipeline(&self.quads_pipeline);
             render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
             render_pass.set_vertex_buffer(0, self.quad_vertices.slice(..));
-            render_pass.set_vertex_buffer(1, self.simulation.pos.slice(..));
+            render_pass.set_vertex_buffer(1, self.simulation.pos1.slice(..));
             render_pass.draw(0..4, 0..self.simulation.params.n);
 
             render_pass.set_pipeline(&self.box_pipeline);

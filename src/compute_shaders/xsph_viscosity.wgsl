@@ -14,7 +14,7 @@ struct Params {
 };
 @group(0) @binding(0) var<uniform> params: Params;
 
-@group(1) @binding(0) var<storage, read> pos: array<vec3<f32>>;
+@group(1) @binding(0) var<storage, read> pos1: array<vec3<f32>>;
 @group(1) @binding(1) var<storage, read> vel2: array<vec3<f32>>;
 @group(1) @binding(2) var<storage, read> neighbors: array<u32>;
 @group(1) @binding(3) var<storage, read_write> vel1: array<vec3<f32>>;
@@ -41,7 +41,7 @@ fn main(
         return;
     }
 
-    let p_i = pos[gid];
+    let p_i = pos1[gid];
     let v_i = vel2[gid];
 
     var v: vec3<f32> = vec3<f32>(0.0);
@@ -51,8 +51,8 @@ fn main(
         if (nb >= params.n) { break; }
         if (nb == gid) { continue; }
 
-        v += (vel2[nb] - v_i) * W_poly6(p_i - pos[nb]);
+        v += (vel2[nb] - v_i) * W_poly6(p_i - pos1[nb]);
     }
 
-    vel1[gid] = v_i + v * params.xsph_c;
+    vel1[gid] = v_i + v * (params.xsph_c / params.rho0);
 }

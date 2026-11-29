@@ -14,10 +14,29 @@ struct Params {
 };
 @group(0) @binding(0) var<uniform> params: Params;
 
-@group(1) @binding(0) var<storage, read> pos: array<vec3<f32>>;
+@group(1) @binding(0) var<storage, read> pos1: array<vec3<f32>>;
 @group(1) @binding(1) var<storage, read> neighbors: array<u32>;
 @group(1) @binding(2) var<storage, read> omega: array<vec3<f32>>;
 @group(1) @binding(3) var<storage, read_write> vel2: array<vec3<f32>>;
+
+// W_poly6 and W_spiky from Muller 2003:
+// https://matthias-research.github.io/pages/publications/sca03.pdf
+fn W_poly6(r: vec3<f32>) -> f32 {
+    let h: f32 = params.h;
+    let diff: f32 = h * h - dot(r, r);
+    return select(
+        0.0,
+        315.0/(64.0 * 3.1415926 * h*h*h*h*h*h*h*h*h) * diff*diff*diff,
+        diff >= 0.0,
+    );
+}
+
+fn grad_W_spiky(r: vec3<f32>) -> vec3<f32> {
+    let h: f32 = params.h;
+    let l: f32 = length(r);
+    if (l < 1e-6 || h < l) { return vec3<f32>(0.0); }
+    return -45.0/(3.1415926 * h*h*h*h*h*h) * (h - l)*(h - l) * r/l;
+}
 
 @compute
 @workgroup_size(256)
@@ -29,5 +48,27 @@ fn main(
         return;
     }
 
-    // TODO: handle vorticity impulse
+    let p_i = pos1[gid];
+    let o_i = omega[gid];
+    let o_i_mag = length(o_i);
+    
+    var eta: vec3<f32> = vec3<f32>(0.0);
+
+    for (var j: u32 = gid * params.m; j < (gid + 1u) * params.m; j += 1u) {
+        let nb = neighbors[j];
+        if (nb >= params.n) { break; }
+        if (nb == gid) { continue; }
+        
+        let grad_w = grad_W_spiky(p_i - pos1[nb]);
+        
+        eta += (length(omega[nb]) - o_i_mag) * grad_w;
+    }
+
+    let eta_mag = length(eta);
+    if (eta_mag < 1e-6) { return; }
+    let N = eta / eta_mag;
+
+    let f_vorticity = params.vorticity_eps * cross(N, o_i);
+
+    vel2[gid] += params.dt * f_vorticity;
 }

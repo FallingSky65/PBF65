@@ -1,8 +1,10 @@
-use cgmath::{InnerSpace, Vector3};
 use rand::RngExt;
 use wgpu::util::DeviceExt;
 
 use crate::boundbox::BoundBox;
+
+// this simulation is a Position Based Fluid (PBF) simulation
+// inspired by https://dl.acm.org/doi/10.1145/2461912.2461984
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -49,7 +51,7 @@ pub struct Simulation {
     // pos=r, vel1=rw, predpos1=w
     calc_hashes: Pipeline,
     // predpos1=r, cellhash1=w, particleid1=w
-    // radix_sort: wgpu::ComputePipeline, //TODO
+    radix: RadixSort,
     // sort (cellhash1,particleid1) by cellhash using pingpong
     find_ranges: Pipeline,
     // cellhash1=r, cell_ranges=w, predpos1=r, predpos2=w, particleid1=r
@@ -115,7 +117,6 @@ impl Simulation {
 
         let mut rng = rand::rng();
         let distr_uniform = rand_distr::Uniform::new(-1.0, 1.0).unwrap();
-        let distr_normal = rand_distr::Normal::new(0.0, 1.0).unwrap();
 
         let positions: Vec<[f32; 3]> = (0..n)
             .map(|_| [
@@ -190,7 +191,7 @@ impl Simulation {
         let cell_ranges = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("cell_ranges buffer"),
             size: (params.num_cells as u64) * std::mem::size_of::<[u32; 2]>() as u64,
-            usage: wgpu::BufferUsages::STORAGE,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         
@@ -237,6 +238,8 @@ impl Simulation {
             vec![predpos1.as_entire_binding()],
             vec![cellhash1.as_entire_binding(), particleid1.as_entire_binding()],
         );
+
+        let radix = RadixSort::new(device, &cellhash1, &cellhash2, &particleid1, &particleid2, n as u32);
 
         let find_ranges = Pipeline::new(
             device,
@@ -310,16 +313,32 @@ impl Simulation {
             vec![vel1.as_entire_binding()],
         );
 
-        Self { params, params_buffer, params_bind_group, boundbox, pos, vel1, vel2, predpos1, predpos2, cellhash1, cellhash2, particleid1, particleid2, cell_ranges, neighbors, lambda, deltapos, omega, integrate, calc_hashes, find_ranges, find_neighbors, calc_lambda, calc_deltapos, update_predpos, velpos_update, calc_vorticity, vorticity_impulse, xsph_viscosity }
+        Self { params, params_buffer, params_bind_group, boundbox, pos, vel1, vel2, predpos1, predpos2, cellhash1, cellhash2, particleid1, particleid2, cell_ranges, neighbors, lambda, deltapos, omega, integrate, calc_hashes, radix, find_ranges, find_neighbors, calc_lambda, calc_deltapos, update_predpos, velpos_update, calc_vorticity, vorticity_impulse, xsph_viscosity }
     }
 
     pub fn update_params(&self, queue: &wgpu::Queue) {
         queue.write_buffer(&self.params_buffer, 0, bytemuck::cast_slice(&[self.params]));
     }
 
-    pub fn run_test(&self, encoder: &mut wgpu::CommandEncoder) {
-        let mut pass = encoder.begin_compute_pass(&Default::default());
+    pub fn update(&self, encoder: &mut wgpu::CommandEncoder) {
+        let w: u32 = self.params.n.div_ceil(256);
 
+        encoder.clear_buffer(&self.cell_ranges, 0, None);
+
+        self.integrate.do_pass(encoder, &self.params_bind_group, w);
+        self.calc_hashes.do_pass(encoder, &self.params_bind_group, w);
+        self.radix.do_sort(encoder);
+        self.find_ranges.do_pass(encoder, &self.params_bind_group, w);
+        self.find_neighbors.do_pass(encoder, &self.params_bind_group, w);
+        for _ in 0..4 {
+            self.calc_lambda.do_pass(encoder, &self.params_bind_group, w);
+            self.calc_deltapos.do_pass(encoder, &self.params_bind_group, w);
+            self.update_predpos.do_pass(encoder, &self.params_bind_group, w);
+        }
+        self.velpos_update.do_pass(encoder, &self.params_bind_group, w);
+        self.calc_vorticity.do_pass(encoder, &self.params_bind_group, w);
+        self.vorticity_impulse.do_pass(encoder, &self.params_bind_group, w);
+        self.xsph_viscosity.do_pass(encoder, &self.params_bind_group, w);
 
         // TODO: reset cell ranges
     }
@@ -404,5 +423,151 @@ impl Pipeline {
         });
 
         Self { bind_group, pipeline }
+    }
+
+    fn do_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        uniform_bind: &wgpu::BindGroup,
+        num_dispatches: u32,
+    ) {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, uniform_bind, &[]);
+        pass.set_bind_group(1, &self.bind_group, &[]);
+        pass.dispatch_workgroups(num_dispatches, 1, 1);
+    }
+
+    fn do_pass_offset(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        uniform_bind: &wgpu::BindGroup,
+        num_dispatches: u32,
+        index: u32,
+    ) {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, uniform_bind, &[index * 256]);
+        pass.set_bind_group(1, &self.bind_group, &[]);
+        pass.dispatch_workgroups(num_dispatches, 1, 1);
+    }
+}
+
+struct RadixSort {
+    w: u32,
+    ubo_bind: wgpu::BindGroup,
+    local_hist: Pipeline,
+    global_scan: Pipeline,
+    scatter: Pipeline,
+}
+
+impl RadixSort {
+    fn new(
+        device: &wgpu::Device,
+        cellhash1: &wgpu::Buffer,
+        cellhash2: &wgpu::Buffer,
+        particleid1: &wgpu::Buffer,
+        particleid2: &wgpu::Buffer,
+        n: u32,
+    ) -> Self {
+        let w = n.div_ceil(256) as u32;
+
+        let ubo_contents: [u32; 256 * 8] = std::array::from_fn(|i| match i % 256 {
+            0 => n,
+            1 => w,
+            2 => (i as u32 / 256) * 4, // shift
+            3 => (i as u32 / 256) % 2, // pingpong
+            _ => 0,
+        });
+        // pingpong:
+        //      ping: pingpong=0
+        //          read from 1, write to 2
+        //      pong: pingpong=1
+        //          read from 2, write to 1
+
+        let ubo = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("radix ubo"),
+            contents: bytemuck::cast_slice(&[ubo_contents]),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let ubo_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("radix ubo layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                count: None,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: wgpu::BufferSize::new(256),
+                },
+                visibility: wgpu::ShaderStages::COMPUTE,
+            }]
+        });
+
+        let ubo_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("radix ubo bind group"),
+            layout: &ubo_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &ubo,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(256),
+                }),
+            }],
+        });
+
+        let global_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("global buffer"),
+            size: std::mem::size_of::<[u32; 16]>() as u64 * (w as u64 + 1),
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        // two sections:
+        //  block_offset (16 x W)
+        //  bucket_total (16)
+
+        let local_hist = Pipeline::new(
+            device,
+            wgpu::include_wgsl!("compute_shaders/local_hist.wgsl"),
+            &ubo_layout,
+            vec![
+                cellhash1.as_entire_binding(),
+                cellhash2.as_entire_binding(),
+            ],
+            vec![global_buf.as_entire_binding()],
+        );
+
+        let global_scan = Pipeline::new(
+            device,
+            wgpu::include_wgsl!("compute_shaders/global_scan.wgsl"),
+            &ubo_layout,
+            vec![],
+            vec![global_buf.as_entire_binding()],
+        );
+        
+        let scatter = Pipeline::new(
+            device,
+            wgpu::include_wgsl!("compute_shaders/scatter.wgsl"),
+            &ubo_layout,
+            vec![global_buf.as_entire_binding()],
+            vec![
+                cellhash1.as_entire_binding(),
+                cellhash2.as_entire_binding(),
+                particleid1.as_entire_binding(),
+                particleid2.as_entire_binding(),
+            ],
+        );
+
+        Self { w, ubo_bind, local_hist, global_scan, scatter }
+    }
+
+    fn do_sort(&self, encoder: &mut wgpu::CommandEncoder) {
+        for i in 0..8u32 {
+            self.local_hist.do_pass_offset(encoder, &self.ubo_bind, self.w, i);
+            self.global_scan.do_pass_offset(encoder, &self.ubo_bind, 16, i);
+            self.scatter.do_pass_offset(encoder, &self.ubo_bind, self.w, i);
+        }
     }
 }

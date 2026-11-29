@@ -21,7 +21,7 @@ const PARAMS: SimulationParameters = SimulationParameters {
     num_cells: 100,
     dt: 1.0/60.0,
     h: 0.1,
-    rho0: 0.25,
+    rho0: 25.0,
     cfm_epsilon: 0.001,
     s_corr_k: 0.1,
     s_corr_n: 4.0,
@@ -407,7 +407,7 @@ impl State {
             label: Some("Compute Encoder"),
         });
 
-        self.simulation.run_test(&mut encoder);
+        self.simulation.update(&mut encoder);
 
         self.queue.submit([encoder.finish()]);
     }

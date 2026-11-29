@@ -38,6 +38,11 @@ fn grad_W_spiky(r: vec3<f32>) -> vec3<f32> {
     return -45.0/(3.1415926 * h*h*h*h*h*h) * (h - l)*(h - l) * r/l;
 }
 
+fn sdf_box_interior(p: vec3<f32>, half_extent: f32) -> f32 {
+    let d_walls = vec3<f32>(half_extent) - abs(p);
+    return min(d_walls.x, min(d_walls.y, d_walls.z));
+}
+
 @compute
 @workgroup_size(256)
 fn main(
@@ -66,7 +71,17 @@ fn main(
         dp += (lambda_i + lambda[nb] + s_corr) * grad_W_spiky(diff);
     }
 
-    deltapos[gid] = dp / params.rho0;
+    dp = dp / params.rho0;
+
+    let bound: f32 = 1.0;
+    let cand_pos = p_i + dp;
+    let sdf = sdf_box_interior(cand_pos, bound);
+    if (sdf < 0.0) {
+        let clamped_pos = clamp(cand_pos, vec3<f32>(-bound), vec3<f32>(bound));
+        dp = clamped_pos - p_i;
+    }
+
+    deltapos[gid] = dp;
 
     // TODO: handle collisions using SDFs: Bridson et al. 2006
 }

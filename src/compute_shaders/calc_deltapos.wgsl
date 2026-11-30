@@ -11,6 +11,8 @@ struct Params {
     gravity: f32,   // downwards (y-) acceleration due to gravity
     vorticity_eps: f32, // vorticity confinement strength in eqn 16
     xsph_c: f32,    // c = 0.01 XSPH viscosity coefficient in eqn 17
+    box_mat: mat4x4<f32>,
+    box_inv: mat4x4<f32>,
 };
 @group(0) @binding(0) var<uniform> params: Params;
 
@@ -73,14 +75,18 @@ fn main(
 
     dp = dp / params.rho0;
 
+    let new_p = (params.box_inv * vec4<f32>(p_i, 1.0)).xyz;
+    dp = (params.box_inv * vec4<f32>(dp, 0.0)).xyz;
+
     let bound: f32 = 1.0;
-    let cand_pos = p_i + dp;
+    let cand_pos = new_p + dp;
     let sdf = sdf_box_interior(cand_pos, bound);
     if (sdf < 0.0) {
         let clamped_pos = clamp(cand_pos, vec3<f32>(-bound), vec3<f32>(bound));
-        dp = clamped_pos - p_i;
+        dp = clamped_pos - new_p;
     }
 
+    dp = (params.box_mat * vec4<f32>(dp, 0.0)).xyz;
     deltapos[gid] = dp;
 
     // TODO: handle collisions using SDFs: Bridson et al. 2006

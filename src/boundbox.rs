@@ -1,3 +1,4 @@
+use cgmath::SquareMatrix;
 use wgpu::util::DeviceExt;
 
 #[allow(unused)]
@@ -7,6 +8,8 @@ pub struct BoundBox {
     pub bind_group_layout: wgpu::BindGroupLayout,
     pub bind_group: wgpu::BindGroup,
     pub vertex_buffer: wgpu::Buffer,
+    boxradius: f32,
+    t0: instant::Instant,
 }
 
 impl BoundBox {
@@ -72,6 +75,23 @@ impl BoundBox {
             }
         );
 
-        Self { boundbox, buffer, bind_group_layout, bind_group, vertex_buffer }
+        let t0 = instant::Instant::now();
+
+        Self { boundbox, buffer, bind_group_layout, bind_group, vertex_buffer, boxradius, t0 }
+    }
+
+    pub fn get_mats(&self) -> ([[f32; 4]; 4], [[f32; 4]; 4]) {
+        let box_mat: [[f32; 4]; 4] = self.boundbox.into();
+        let box_inv: [[f32; 4]; 4] = self.boundbox.invert().unwrap().into();
+        (box_mat, box_inv)
+    }
+
+    pub fn update(&mut self, queue: &wgpu::Queue) {
+        let t: f32 = self.t0.elapsed().as_secs_f32() * 0.6;
+
+        //self.boundbox = cgmath::Matrix4::from_angle_z(cgmath::Rad(0.5 * t)) * cgmath::Matrix4::from_scale(self.boxradius);
+        self.boundbox = cgmath::Matrix4::from_nonuniform_scale(self.boxradius * (2.0 + 0.3 * t.sin()), self.boxradius, self.boxradius);
+        let boundbox_raw: [[f32; 4]; 4] = self.boundbox.into();
+        queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&[boundbox_raw]));
     }
 }

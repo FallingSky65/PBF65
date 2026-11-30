@@ -16,18 +16,20 @@ use winit::platform::web::EventLoopExtWebSys;
 use winit::{application::ApplicationHandler, event::{DeviceEvent, KeyEvent, WindowEvent}, event_loop::{ActiveEventLoop, EventLoop}, keyboard::KeyCode, window::Window};
 
 const PARAMS: SimulationParameters = SimulationParameters {
-    n: 65536,
-    m: 256,
-    num_cells: 262144,
+    n: 262144,
+    m: 64,
+    num_cells: 1048576,
     dt: 1.0/360.0,
-    h: 0.06,
-    rho0: 24000.0,
-    cfm_epsilon: 600.0,
-    s_corr_k: 0.00001,
+    h: 0.038,
+    rho0: 96000.0,
+    cfm_epsilon: 3500.0,
+    s_corr_k: 0.000004,
     s_corr_n: 4.0,
     gravity: 9.8,
     vorticity_eps: 0.5,
-    xsph_c: 0.01,
+    xsph_c: 0.05,
+    box_mat: [[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,0.0],[0.0,0.0,0.0,1.0]],
+    box_inv: [[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,0.0],[0.0,0.0,0.0,1.0]],
 };
 
 pub struct State {
@@ -77,7 +79,7 @@ impl State {
 
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::default(),
+                power_preference: wgpu::PowerPreference::HighPerformance,
                 compatible_surface: Some(&surface),
                 force_fallback_adapter: false,
                 apply_limit_buckets: true,
@@ -400,6 +402,7 @@ impl State {
         self.camera_controller.update_camera(&mut self.camera, dt);
         self.camera_uniform.update_view_proj(&self.camera, &self.projection);
         self.queue.write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&[self.camera_uniform]));
+        self.simulation.boundbox.update(&self.queue);
         //self.simulation.params.dt = 1.0/360.0; // dt.as_secs_f32();
         self.simulation.update_params(&self.queue);
 

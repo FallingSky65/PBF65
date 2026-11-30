@@ -29,9 +29,9 @@ fn main(
     }
 
     var f_ext = vec3<f32>(0.0, -params.gravity, 0.0);
-    if (pos1[gid].x < -0.8 && pos1[gid].y < 0.0) {
-        f_ext.y *= -1.0;
-    }
+    //if (pos1[gid].x < -0.8 && pos1[gid].y < 0.0) {
+    //    f_ext.y *= -1.0;
+    //}
     vel1[gid] += params.dt * f_ext;
     predpos1[gid] = pos1[gid] + params.dt * vel1[gid];
 }

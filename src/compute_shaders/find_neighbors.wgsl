@@ -66,9 +66,23 @@ fn main(
     
     var i: u32 = 0u;
 
+    var indices: array<u32, 27>;
     for (var j: u32 = 0u; j < 27u; j += 1u) {
         let cell: vec3<i32> = cell_pos + adjacents[j];
-        let range: vec2<u32> = cell_ranges[hash3D(cell) % params.num_cells];
+        indices[j] = hash3D(cell) % params.num_cells;
+    }
+
+    for (var j: u32 = 0u; j < 27u; j += 1u) {
+        let idx = indices[j];
+        var dupe = false;
+        for (var k: u32 = 0u; k < j; k += 1u) {
+            if (indices[k] == idx) {
+                dupe = true;
+                break;
+            }
+        }
+        if (dupe) { continue; }
+        let range: vec2<u32> = cell_ranges[idx];
         for (var k: u32 = range.x; k < range.y; k += 1u) {
             if (length(predpos2[k] - p1) <= params.h) {
                 neighbors[offset + i] = k;

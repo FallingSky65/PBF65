@@ -22,7 +22,7 @@ fn quad_vs(
     out.uv = vertex_pos;
 
     out.clip_position = camera.view * vec4<f32>(instance_pos, 1.0);
-    out.clip_position = camera.proj * (out.clip_position + 0.03 * vec4<f32>(vertex_pos, 0.0, 0.0));
+    out.clip_position = camera.proj * (out.clip_position + 0.02 * vec4<f32>(vertex_pos, 0.0, 0.0));
 
     return out;
 }

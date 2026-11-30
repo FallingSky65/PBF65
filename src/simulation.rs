@@ -21,6 +21,8 @@ pub struct SimulationParameters {
     pub gravity: f32,   // downwards (y-) acceleration due to gravity
     pub vorticity_eps: f32, // vorticity confinement strength in eqn 16
     pub xsph_c: f32,    // c = 0.01 XSPH viscosity coefficient in eqn 17
+    pub box_mat: [[f32; 4]; 4],
+    pub box_inv: [[f32; 4]; 4],
 }
 
 #[allow(unused)]
@@ -79,6 +81,13 @@ pub struct Simulation {
 
 impl Simulation {
     pub fn new(params: SimulationParameters, boxradius: f32, device: &wgpu::Device) -> Self {
+        let boundbox = BoundBox::new(boxradius, device);
+        let (box_mat, box_inv) = boundbox.get_mats();
+
+        let mut params = params;
+        params.box_mat = box_mat;
+        params.box_inv = box_inv;
+
         let params_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("params buffer"),
             contents: bytemuck::cast_slice(&[params]),
@@ -111,8 +120,6 @@ impl Simulation {
                 },
             ],
         });
-
-        let boundbox = BoundBox::new(boxradius, device);
 
         let n: u64 = params.n as u64;
 
@@ -325,7 +332,8 @@ impl Simulation {
         Self { params, params_buffer, params_bind_group, boundbox, pos1, pos2, vel1, vel2, predpos1, predpos2, cellhash1, cellhash2, particleid1, particleid2, cell_ranges, neighbors, lambda, deltapos, omega, integrate, calc_hashes, radix, find_ranges, find_neighbors, calc_lambda, calc_deltapos, update_predpos, velpos_update, calc_vorticity, vorticity_impulse, xsph_viscosity }
     }
 
-    pub fn update_params(&self, queue: &wgpu::Queue) {
+    pub fn update_params(&mut self, queue: &wgpu::Queue) {
+        (self.params.box_mat, self.params.box_inv) = self.boundbox.get_mats();
         queue.write_buffer(&self.params_buffer, 0, bytemuck::cast_slice(&[self.params]));
     }
 
@@ -348,8 +356,6 @@ impl Simulation {
         self.calc_vorticity.do_pass(encoder, &self.params_bind_group, w);
         self.vorticity_impulse.do_pass(encoder, &self.params_bind_group, w);
         self.xsph_viscosity.do_pass(encoder, &self.params_bind_group, w);
-
-        // TODO: reset cell ranges
     }
 }
 
@@ -573,9 +579,9 @@ impl RadixSort {
     }
 
     fn do_sort(&self, encoder: &mut wgpu::CommandEncoder) {
-        for i in 0..8u32 {
+        for i in 0..6u32 {
             self.local_hist.do_pass_offset(encoder, &self.ubo_bind, self.w, i);
-            self.global_scan.do_pass_offset(encoder, &self.ubo_bind, 16, i);
+            self.global_scan.do_pass_offset(encoder, &self.ubo_bind, 1, i);
             self.scatter.do_pass_offset(encoder, &self.ubo_bind, self.w, i);
         }
     }

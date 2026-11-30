@@ -16,14 +16,14 @@ use winit::platform::web::EventLoopExtWebSys;
 use winit::{application::ApplicationHandler, event::{DeviceEvent, KeyEvent, WindowEvent}, event_loop::{ActiveEventLoop, EventLoop}, keyboard::KeyCode, window::Window};
 
 const PARAMS: SimulationParameters = SimulationParameters {
-    n: 262144,
-    m: 64,
-    num_cells: 1048576,
+    n: 131072,
+    m: 32,
+    num_cells: 524288,
     dt: 1.0/360.0,
-    h: 0.038,
-    rho0: 96000.0,
-    cfm_epsilon: 3500.0,
-    s_corr_k: 0.000004,
+    h: 0.048,
+    rho0: 48000.0,
+    cfm_epsilon: 2200.0,
+    s_corr_k: 0.0000064,
     s_corr_n: 4.0,
     gravity: 9.8,
     vorticity_eps: 0.5,
@@ -402,7 +402,7 @@ impl State {
         self.camera_controller.update_camera(&mut self.camera, dt);
         self.camera_uniform.update_view_proj(&self.camera, &self.projection);
         self.queue.write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&[self.camera_uniform]));
-        self.simulation.boundbox.update(&self.queue);
+        self.simulation.boundbox.update(&self.queue, self.simulation.params.dt);
         //self.simulation.params.dt = 1.0/360.0; // dt.as_secs_f32();
         self.simulation.update_params(&self.queue);
 

@@ -347,14 +347,14 @@ impl Simulation {
         self.radix.do_sort(encoder);
         self.find_ranges.do_pass(encoder, &self.params_bind_group, w);
         self.find_neighbors.do_pass(encoder, &self.params_bind_group, w);
-        for _ in 0..2 {
+        for _ in 0..1 {
             self.calc_lambda.do_pass(encoder, &self.params_bind_group, w);
             self.calc_deltapos.do_pass(encoder, &self.params_bind_group, w);
             self.update_predpos.do_pass(encoder, &self.params_bind_group, w);
         }
         self.velpos_update.do_pass(encoder, &self.params_bind_group, w);
-        self.calc_vorticity.do_pass(encoder, &self.params_bind_group, w);
-        self.vorticity_impulse.do_pass(encoder, &self.params_bind_group, w);
+        // self.calc_vorticity.do_pass(encoder, &self.params_bind_group, w);
+        // self.vorticity_impulse.do_pass(encoder, &self.params_bind_group, w);
         self.xsph_viscosity.do_pass(encoder, &self.params_bind_group, w);
     }
 }
